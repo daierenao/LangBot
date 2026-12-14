@@ -44,13 +44,16 @@ function walk(
   direction: 'up' | 'down',
 ): string[] {
   const seen: string[] = [];
+  const visited = new Set<string>();
   let queue = [id];
   while (queue.length) {
     const next: string[] = [];
+    const wanted = new Set(queue);
     for (const edge of graph.edges) {
-      const [near, far] =
-        direction === 'up' ? [edge.to, edge.from] : [edge.from, edge.to];
-      if (queue.includes(near) && far !== id && !seen.includes(far)) {
+      const near = direction === 'up' ? edge.to : edge.from;
+      const far = direction === 'up' ? edge.from : edge.to;
+      if (wanted.has(near) && far !== id && !visited.has(far)) {
+        visited.add(far);
         seen.push(far);
         next.push(far);
       }

@@ -214,9 +214,35 @@ export interface DataLink {
 /** Where every variable on the canvas comes from. */
 export function dataLinks(graph: WorkflowGraph): DataLink[] {
   const links: DataLink[] = [];
+  const linkIds = new Set<string>();
+  const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+  const reverse = new Map<string, string[]>();
+  for (const edge of graph.edges)
+    reverse.set(edge.to, [...(reverse.get(edge.to) ?? []), edge.from]);
+  const ancestors = new Map<string, Set<string>>();
+  const upstreamIds = (id: string): Set<string> => {
+    const cached = ancestors.get(id);
+    if (cached) return cached;
+    const result = new Set<string>();
+    ancestors.set(id, result);
+    for (const parent of reverse.get(id) ?? []) {
+      result.add(parent);
+      for (const ancestor of upstreamIds(parent)) result.add(ancestor);
+    }
+    return result;
+  };
+  const upstream = new Map<string, WorkflowStep[]>();
+  for (const target of graph.nodes) {
+    upstream.set(
+      target.id,
+      [...upstreamIds(target.id)]
+        .map((id) => byId.get(id))
+        .filter((step): step is WorkflowStep => Boolean(step)),
+    );
+  }
   for (const target of graph.nodes) {
     if (target.type === 'start') continue;
-    const upstream = upstreamSteps(graph, target.id);
+    const previous = upstream.get(target.id) ?? [];
     for (const field of inputFields(target)) {
       const text = readField(target.config, field);
       if (typeof text !== 'string') continue;
@@ -226,7 +252,8 @@ export function dataLinks(graph: WorkflowGraph): DataLink[] {
         const rest = tail.join('.');
         const add = (source: WorkflowStep, key: string) => {
           const id = `data:${source.id}:${key}:${target.id}:${field}:${path}`;
-          if (!links.some((link) => link.id === id))
+          if (!linkIds.has(id)) {
+            linkIds.add(id);
             links.push({
               id,
               source: source.id,
@@ -236,19 +263,20 @@ export function dataLinks(graph: WorkflowGraph): DataLink[] {
               path,
               simple: simple.has(path),
             });
+          }
         };
         if (head === 'trigger') {
-          for (const step of upstream)
+          for (const step of previous)
             if (step.type === 'start') {
               const key = matchKey(step, rest);
               if (startOutputs(step).includes(key)) add(step, key);
             }
         } else if (head === 'memory') {
-          for (const step of upstream)
+          for (const step of previous)
             for (const key of writesMemory(step) ? outputKeys(step) : [])
               if (path === key || path.startsWith(`${key}.`)) add(step, key);
         } else {
-          const step = graph.nodes.find((node) => node.id === head);
+          const step = byId.get(head);
           if (step) add(step, matchKey(step, rest));
         }
       }
